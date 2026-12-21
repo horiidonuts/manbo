@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.horiidonuts.manbo"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.7.1"
+        versionCode = 11
+        versionName = "0.8.0"
     }
 
     signingConfigs {
@@ -50,11 +50,11 @@ android {
     sourceSets["main"].res.directories.add(layout.buildDirectory.dir("generated/manboSounds").get().asFile.path)
 }
 
-// Copy the sounds the app uses from data/sounds into res/raw. Missing files are
+// Copy the sounds the app uses from data/sounds into res/raw (Sync: ones no longer used go away). Missing files are
 // fine: the app then stays silent for those (like the desktop version).
-val copySounds by tasks.registering(Copy::class) {
+val copySounds by tasks.registering(Sync::class) {
     from(rootProject.file("../data/sounds")) {
-        include("button_press_2.*", "button_pop_up_2.*", "change_tab.*", "chime1.*")
+        include("button_press_2.*", "button_press_synth_phone.*", "button_pop_up_2.*", "change_tab.*", "chime1.*")
     }
     into(layout.buildDirectory.dir("generated/manboSounds/raw"))
 }

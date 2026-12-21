@@ -11,6 +11,7 @@ from .i18n import t
 from .preferences import PreferencesDialog
 from .service import ManboService
 from .settings import Settings
+from .space import space_css
 from .sounds import Sounds
 from .stars import StarsDialog, stars_css
 from .sync import SyncServer
@@ -43,7 +44,7 @@ class ManboApplication(Adw.Application):
         Gtk.Window.set_default_icon_name(APP_ID)
 
         provider = Gtk.CssProvider()
-        provider.load_from_string(build_css() + "\n" + stars_css())
+        provider.load_from_string(build_css() + "\n" + stars_css() + "\n" + space_css())
         Gtk.StyleContext.add_provider_for_display(
             display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )

@@ -16,6 +16,7 @@ data class Settings(
     val chimeLength: String = "normal",   // off / short / normal / long
     val chimeVolume: Int = 80,
     val rollingDigits: Boolean = true,
+    val spaceDuringFocus: Boolean = true,   // Space.kt
     val dndDuringFocus: Boolean = false,
     val syncInBackground: Boolean = true,   // stay connected to the paired PC while closed
     val language: String = "system",        // system / en / tr (Strings.kt)
@@ -66,6 +67,7 @@ object SettingsStore {
             chimeLength = prefs.getString("chime_length", d.chimeLength) ?: d.chimeLength,
             chimeVolume = prefs.getInt("chime_volume", d.chimeVolume),
             rollingDigits = prefs.getBoolean("rolling_digits", d.rollingDigits),
+            spaceDuringFocus = prefs.getBoolean("space_during_focus", d.spaceDuringFocus),
             dndDuringFocus = prefs.getBoolean("dnd_during_focus", d.dndDuringFocus),
             syncInBackground = prefs.getBoolean("sync_background", d.syncInBackground),
             language = prefs.getString("language", d.language) ?: d.language,
@@ -92,6 +94,7 @@ object SettingsStore {
             .putString("chime_length", s.chimeLength)
             .putInt("chime_volume", s.chimeVolume)
             .putBoolean("rolling_digits", s.rollingDigits)
+            .putBoolean("space_during_focus", s.spaceDuringFocus)
             .putBoolean("dnd_during_focus", s.dndDuringFocus)
             .putBoolean("sync_background", s.syncInBackground)
             .putString("language", s.language)

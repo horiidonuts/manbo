@@ -7,6 +7,7 @@ from .kwin import bring_to_front
 from .mini import MiniWindow
 from .timedisplay import TimeDisplay
 from .sounds import CHIME_STARTS
+from .space import IN_MS as SPACE_IN_MS, OUT_MS as SPACE_OUT_MS, ZOOM as SPACE_ZOOM, SpaceView, ZoomBin
 from .themes import palette
 from .i18n import t, upper
 from .timer import FOCUS, LONG, SHORT
@@ -69,6 +70,11 @@ class ManboWindow(Adw.ApplicationWindow):
         self._mini = None     # MiniWindow, created on first use
         self._handoff = 0     # GLib source: still showing the finished session at 00:00
         self._handoff_mode = None
+        self._space_on = False
+        self._space_p = 0.0     # 0 = pastel, 1 = all space
+        self._space_change = 0  # GLib source: drops the slow text-color fade afterwards
+        self._space_z = 0.0     # how far the camera has pulled back, 0..1
+        self._space_anims = ()
 
         self._build_ui()
 
@@ -127,10 +133,17 @@ class ManboWindow(Adw.ApplicationWindow):
         content.append(self.button)
         content.append(reset)
 
+        # a running focus session drifts off into space: the sky behind everything,
+        # the content pulled back a little (space.py)
+        self.space = SpaceView()
+        self._zoom = ZoomBin(content)
         view = Adw.ToolbarView()
         view.add_top_bar(header)
-        view.set_content(content)
-        self.set_content(view)
+        view.set_content(self._zoom)
+        stage = Gtk.Overlay(child=self.space)
+        stage.add_overlay(view)
+        stage.set_measure_overlay(view, True)
+        self.set_content(stage)
         self._set_texts()
 
     def _set_texts(self):
@@ -207,6 +220,11 @@ class ManboWindow(Adw.ApplicationWindow):
             i += 1
 
         self.button.set_down(self.timer.running)
+        self._set_space(
+            self.settings["space_during_focus"] and self.timer.running
+            and self.timer.mode == FOCUS and not self._handoff_mode,
+            animate,
+        )
         if not self.timer.running and not self._ending_hold:
             self.sounds.keep_awake("ending", False)
 
@@ -218,7 +236,64 @@ class ManboWindow(Adw.ApplicationWindow):
         self.add_css_class(f"mode-{mode}")
         pal = palette(theme, mode)
         self.button.set_palette(pal["bg"], pal["button"], pal["text"], animate)
+        self.space.set_theme(theme)
         self._shown_theme, self._shown_mode = theme, mode
+
+    def _set_space(self, on, animate=True):
+        if on == self._space_on:
+            return
+        self._space_on = on
+        animate = animate and self.get_mapped()
+        if animate:   # the light/dark text fades as slowly as the sky
+            self.remove_css_class("space-out" if on else "space-in")
+            self.add_css_class("space-in" if on else "space-out")
+            if self._space_change:
+                GLib.source_remove(self._space_change)
+            self._space_change = GLib.timeout_add(
+                (SPACE_IN_MS if on else SPACE_OUT_MS) + 200, self._end_space_change)
+        if on:
+            self.add_css_class("space")
+        else:
+            self.remove_css_class("space")
+        for anim in self._space_anims:
+            anim.pause()
+        if not animate:
+            self._on_sky_value(1.0 if on else 0.0)
+            self._on_zoom_value(1.0 if on else 0.0)
+            return
+        ms = SPACE_IN_MS if on else SPACE_OUT_MS
+        # the sky fades in softly; the zoom moves the moment the button is pressed, then settles
+        sky = Adw.TimedAnimation.new(self, self._space_p, 1.0 if on else 0.0, ms,
+                                     Adw.CallbackAnimationTarget.new(self._on_sky_value))
+        sky.set_easing(Adw.Easing.EASE_IN_OUT_CUBIC)
+        zoom = Adw.TimedAnimation.new(self, self._space_z, 1.0 if on else 0.0, ms,
+                                      Adw.CallbackAnimationTarget.new(self._on_zoom_value))
+        zoom.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+        self._space_anims = (sky, zoom)
+        # start inside the next frame, like the button: outside one the frame clock's time can
+        # be a second old and the animation would skip ahead
+        self.add_tick_callback(lambda *_: self._play_space(sky, zoom))
+
+    def _play_space(self, *anims):
+        if anims == self._space_anims:
+            for anim in anims:
+                anim.play()
+        return GLib.SOURCE_REMOVE
+
+    def _on_sky_value(self, value):
+        self._space_p = value
+        self.space.set_progress(value)
+
+    def _on_zoom_value(self, value):
+        self._space_z = value
+        self.space.set_zoom(value)
+        self._zoom.set_zoom(1 - (1 - SPACE_ZOOM) * value)
+
+    def _end_space_change(self):
+        self._space_change = 0
+        self.remove_css_class("space-in")
+        self.remove_css_class("space-out")
+        return GLib.SOURCE_REMOVE
 
     def _update_time(self, animate=True):
         secs = self.display_seconds
@@ -325,7 +400,8 @@ class ManboWindow(Adw.ApplicationWindow):
 
     def _on_button_moved(self, _button, down):
         if self.settings["button_sounds"]:
-            self.sounds.play("press" if down else "pop")
+            press = "press_focus" if self.timer.mode == FOCUS else "press"
+            self.sounds.play(press if down else "pop")
 
     def _on_settings_changed(self, _settings, key):
         if key == "long_break_interval":

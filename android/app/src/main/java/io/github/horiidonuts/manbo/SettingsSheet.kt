@@ -135,6 +135,11 @@ fun SettingsSheet(settings: Settings, ink: Color, openDndAccess: () -> Unit, pai
                 settings.rollingDigits) { on ->
                 SettingsStore.update { it.copy(rollingDigits = on) }
             }
+            Toggle(t("Space while focusing", "Odaklanırken uzay"),
+                t("A focus session drifts off among the stars", "Odak seansı başlayınca ekran yıldızların arasına süzülür"),
+                settings.spaceDuringFocus) { on ->
+                SettingsStore.update { it.copy(spaceDuringFocus = on) }
+            }
 
             Heading(t("Sound", "Ses"))
             Toggle(t("Button sounds", "Buton sesleri"),

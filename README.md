@@ -13,6 +13,9 @@ orthographic 3D push button in the middle.
   Paired with the phone, both keep the same sky
 - Rolling digits: the clock rolls down as time passes and back up on reset
   (can be turned off in Preferences)
+- Space while focusing: starting a focus session pulls the window back a
+  little into a night sky of drifting, now and then twinkling stars, with its
+  own button sound (can be turned off in Preferences; on the phone too)
 - Mode wheel at the top: click the arrows, drag, scroll or use ←/→
 - The button sinks when you start (back-out, 150 ms) and pops up when you
   pause or the session ends (soft bounce-out, 100 ms), with click sounds
@@ -125,6 +128,7 @@ Settings are stored in `~/.config/manbo/settings.json`.
 
 - Animation timings/easings, button size and view angle: top of `manbo/pushbutton.py`
 - Palettes: `manbo/themes.py`
+- Space while focusing (timings, zoom, sky colors, star layers, twinkles): top of `manbo/space.py`
 - Sound files, volumes and chime lengths: `manbo/sounds.py`
 
 ## License

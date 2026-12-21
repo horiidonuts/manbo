@@ -122,6 +122,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
               "Rakamlar zaman geçtikçe ve zamanlayıcı sıfırlanınca kayar"),
             "clock_animations",
         ))
+        look.add(self._switch(
+            t("Space while focusing", "Odaklanırken uzay"),
+            t("A focus session drifts off among the stars",
+              "Odak seansı başlayınca ekran yıldızların arasına süzülür"),
+            "space_during_focus",
+        ))
 
         # -- sound -----------------------------------------------------------
         sound = Adw.PreferencesGroup(title=t("Sound", "Ses"))

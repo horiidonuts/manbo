@@ -132,7 +132,7 @@ private val QUARTER = listOf(
     floatArrayOf(0.5273f, -0.1797f, 1f, 0f, 1f, 0f),
 )
 
-private fun starPath(cx: Float, cy: Float, r: Float) = Path().apply {
+internal fun starPath(cx: Float, cy: Float, r: Float) = Path().apply {
     moveTo(cx, cy - r)
     for (q in 0 until 4) {
         val c = cos(q * PI / 2).toFloat()

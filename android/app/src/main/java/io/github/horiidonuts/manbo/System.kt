@@ -275,7 +275,7 @@ object Sounds {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val p = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build()
-        for ((key, name) in mapOf("press" to "button_press_2", "pop" to "button_pop_up_2", "tab" to "change_tab")) {
+        for ((key, name) in mapOf("press" to "button_press_2", "press_focus" to "button_press_synth_phone", "pop" to "button_pop_up_2", "tab" to "change_tab")) {
             val id = rawId(context, name)
             if (id != 0) ids[key] = p.load(context, id, 1)
         }

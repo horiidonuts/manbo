@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -55,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -222,17 +226,39 @@ fun ManboScreen(openDndAccess: () -> Unit, pairWithPc: () -> Unit) {
     val pal = palette(settings.theme, mode)
     val bg by animateColorAsState(pal.bg, tween(450), label = "bg")
     val button by animateColorAsState(pal.button, tween(450), label = "button")
-    val ink by animateColorAsState(pal.text, tween(450), label = "ink")
+    val pastelInk by animateColorAsState(pal.text, tween(450), label = "ink")
+
+    // a running focus session drifts off into space (Space.kt); the text fades along with the sky
+    val spaceOn = settings.spaceDuringFocus && timer.running && timer.mode == Mode.FOCUS && handoffMode == null
+    val space by animateFloatAsState(if (spaceOn) 1f else 0f,
+        tween(if (spaceOn) SPACE_IN_MS else SPACE_OUT_MS, easing = SpaceEasing), label = "space")
+    // the zoom moves the moment the button is pressed, then settles (the sky fades in softly)
+    val pullBack by animateFloatAsState(if (spaceOn) 1f else 0f,
+        tween(if (spaceOn) SPACE_IN_MS else SPACE_OUT_MS, easing = ZoomEasing), label = "zoom")
+    val ink = lerp(pastelInk, spaceInk(settings.theme), space)
+    val darkBars = space > 0.5f
+    LaunchedEffect(darkBars) {
+        val window = (context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !darkBars
+            isAppearanceLightNavigationBars = !darkBars
+        }
+    }
 
     // the button sounds follow the button: sink on start, pop when it comes up
     var wasDown by remember { mutableStateOf(timer.running) }
     LaunchedEffect(timer.running) {
-        if (timer.running != wasDown && settings.buttonSounds) Sounds.play(if (timer.running) "press" else "pop")
+        if (timer.running != wasDown && settings.buttonSounds) Sounds.play(when {
+            !timer.running -> "pop"
+            timer.mode == Mode.FOCUS -> "press_focus"   // a focus session: click + synth note
+            else -> "press"
+        })
         wasDown = timer.running
     }
 
     // a new language: draw the screen again (texts are read while composing; the sheets stay open)
     key(settings.language) { Box(Modifier.fillMaxSize().background(bg)) {
+        SpaceSky(space, pullBack, settings.theme, Modifier.fillMaxSize())
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,43 +271,48 @@ fun ManboScreen(openDndAccess: () -> Unit, pairWithPc: () -> Unit) {
                     Icon(Icons.Filled.Settings, contentDescription = t("Settings", "Ayarlar"), tint = ink)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            ModePill(mode, ink) { delta ->
-                if (settings.buttonSounds) Sounds.play("tab")
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                handoffMode = null
-                val modes = Mode.entries
-                TimerEngine.select(modes[(modes.indexOf(timer.mode) + delta + modes.size) % modes.size])
-            }
-            Spacer(Modifier.height(28.dp))
-            RollingTime(
-                seconds = seconds,
-                style = TextStyle(fontFamily = MontserratBold, fontSize = 84.sp, letterSpacing = (-1).sp,
-                    fontFeatureSettings = "tnum"),
-                color = ink,
-                animate = settings.rollingDigits,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val filled = timer.cyclePosition(settings.longBreakInterval)
-                repeat(settings.longBreakInterval) { i ->
-                    Box(Modifier.size(10.dp).background(if (i < filled) ink else ink.copy(alpha = 0.18f), CircleShape))
-                }
-            }
-            PushButton3D(
-                down = timer.running,
-                bg = bg, face = button, ink = ink,
-                onPress = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            // everything under the top row: pulled back a little in space
+            val zoom = 1f - (1f - SPACE_ZOOM) * pullBack
+            Column(Modifier.fillMaxWidth().weight(1f).graphicsLayer { scaleX = zoom; scaleY = zoom },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(8.dp))
+                ModePill(mode, ink, space) { delta ->
+                    if (settings.buttonSounds) Sounds.play("tab")
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     handoffMode = null
-                    TimerEngine.toggle()
-                },
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-            IconButton(onClick = { handoffMode = null; TimerEngine.reset() }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Filled.Refresh, contentDescription = t("Reset session", "Seansı sıfırla"), tint = ink)
+                    val modes = Mode.entries
+                    TimerEngine.select(modes[(modes.indexOf(timer.mode) + delta + modes.size) % modes.size])
+                }
+                Spacer(Modifier.height(28.dp))
+                RollingTime(
+                    seconds = seconds,
+                    style = TextStyle(fontFamily = MontserratBold, fontSize = 84.sp, letterSpacing = (-1).sp,
+                        fontFeatureSettings = "tnum"),
+                    color = ink,
+                    animate = settings.rollingDigits,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val filled = timer.cyclePosition(settings.longBreakInterval)
+                    repeat(settings.longBreakInterval) { i ->
+                        Box(Modifier.size(10.dp).background(if (i < filled) ink else ink.copy(alpha = 0.18f), CircleShape))
+                    }
+                }
+                PushButton3D(
+                    down = timer.running,
+                    bg = bg, face = button, ink = pastelInk,   // its shading stays pastel in space too
+                    onPress = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        handoffMode = null
+                        TimerEngine.toggle()
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+                IconButton(onClick = { handoffMode = null; TimerEngine.reset() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.Refresh, contentDescription = t("Reset session", "Seansı sıfırla"), tint = ink)
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
         }
     } }
 
@@ -290,7 +321,7 @@ fun ManboScreen(openDndAccess: () -> Unit, pairWithPc: () -> Unit) {
 }
 
 @Composable
-private fun ModePill(mode: Mode, ink: Color, onStep: (Int) -> Unit) {
+private fun ModePill(mode: Mode, ink: Color, space: Float, onStep: (Int) -> Unit) {
     var drag by remember { mutableStateOf(0f) }
     // an endless carousel (like the desktop's mode wheel): a step slides the way it was asked for,
     // so right after LONG BREAK comes FOCUS from the right; other changes go the shortest way round
@@ -300,7 +331,7 @@ private fun ModePill(mode: Mode, ink: Color, onStep: (Int) -> Unit) {
     Row(
         Modifier
             .border(1.dp, ink.copy(alpha = 0.18f), RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .background(lerp(Color.White.copy(alpha = 0.35f), ink.copy(alpha = 0.10f), space), RoundedCornerShape(50))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragEnd = { if (kotlin.math.abs(drag) > 40) step(if (drag < 0) 1 else -1); drag = 0f },

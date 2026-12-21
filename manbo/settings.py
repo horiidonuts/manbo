@@ -14,6 +14,7 @@ DEFAULTS = {
     "chime_volume": 80,
     "raise_before_end": False,
     "clock_animations": True,
+    "space_during_focus": True,   # space.py
     "dnd_during_focus": False,
     "run_in_background": False,
     "language": "system",   # system / en / tr (i18n.py)
