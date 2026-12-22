@@ -9,7 +9,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** A finished focus session: [end] is the wall-clock ms it ended at (its id on every device). */
+/** A finished focus session (or short break): [end] is the wall-clock ms it ended at (its id on every device). */
 data class Session(val end: Long, val minutes: Int)
 
 /**
@@ -86,13 +86,16 @@ object StarMath {
 
     fun daySeed(day: LocalDate) = day.year * 10000 + day.monthValue * 100 + day.dayOfMonth
 
-    /** Positions of a day's [count] stars, as (x, y) fractions of its column. */
-    fun layoutDay(day: LocalDate, count: Int): List<Pair<Double, Double>> {
-        val rnd = Mulberry32(daySeed(day))
-        val loY = MARGIN_Y * COLUMN_ASPECT
-        val hiY = (1 - MARGIN_Y) * COLUMN_ASPECT
+    /** A random walk of [count] stars in a box 1 wide and [aspect] tall; (x, y) fractions of it. */
+    private fun walk(
+        seed: Int, count: Int, aspect: Double, stepMin: Double, stepMax: Double, minGap: Double,
+        marginX: Double, marginY: Double,
+    ): List<Pair<Double, Double>> {
+        val rnd = Mulberry32(seed)
+        val loY = marginY * aspect
+        val hiY = (1 - marginY) * aspect
         val pts = ArrayList<Pair<Double, Double>>()
-        fun inside(x: Double, y: Double) = x >= MARGIN_X && x <= 1 - MARGIN_X && y >= loY && y <= hiY
+        fun inside(x: Double, y: Double) = x >= marginX && x <= 1 - marginX && y >= loY && y <= hiY
         fun gap(x: Double, y: Double) = pts.minOfOrNull { (px, py) -> hypot(x - px, y - py) } ?: 9.0
 
         for (i in 0 until count) {
@@ -102,11 +105,11 @@ object StarMath {
                 val x: Double
                 val y: Double
                 if (i == 0) {
-                    x = MARGIN_X + rnd.next() * (1 - 2 * MARGIN_X)
+                    x = marginX + rnd.next() * (1 - 2 * marginX)
                     y = loY + rnd.next() * (hiY - loY)
                 } else {
                     val angle = rnd.next() * 2 * PI
-                    val step = STEP_MIN + rnd.next() * (STEP_MAX - STEP_MIN)
+                    val step = stepMin + rnd.next() * (stepMax - stepMin)
                     x = pts.last().first + cos(angle) * step
                     y = pts.last().second + sin(angle) * step
                     if (!inside(x, y)) continue
@@ -116,11 +119,56 @@ object StarMath {
                     best = x to y
                     bestGap = g
                 }
-                if (g >= MIN_GAP) break
+                if (g >= minGap) break
             }
-            pts += best ?: ((MARGIN_X + rnd.next() * (1 - 2 * MARGIN_X)) to (loY + rnd.next() * (hiY - loY)))
+            pts += best ?: ((marginX + rnd.next() * (1 - 2 * marginX)) to (loY + rnd.next() * (hiY - loY)))
         }
-        return pts.map { (x, y) -> x to y / COLUMN_ASPECT }
+        return pts.map { (x, y) -> x to y / aspect }
+    }
+
+    /** Positions of a day's [count] stars in its column of the week, as (x, y) fractions of it. */
+    fun layoutDay(day: LocalDate, count: Int) =
+        walk(daySeed(day), count, COLUMN_ASPECT, STEP_MIN, STEP_MAX, MIN_GAP, MARGIN_X, MARGIN_Y)
+
+    // A day on its own (the day view, and each day of the month) is a wide box instead of a column.
+    const val SKY_ASPECT = 0.5   // box height / width
+    private const val SKY_STEP_MIN = 0.13
+    private const val SKY_STEP_MAX = 0.22
+    private const val SKY_MIN_GAP = 0.1
+    private const val SKY_MARGIN_X = 0.08
+    private const val SKY_MARGIN_Y = 0.13
+
+    /** Positions of a day's [count] stars in a box [SKY_ASPECT] as tall as wide, as (x, y) fractions. */
+    fun layoutSky(day: LocalDate, count: Int) =
+        walk(daySeed(day), count, SKY_ASPECT, SKY_STEP_MIN, SKY_STEP_MAX, SKY_MIN_GAP, SKY_MARGIN_X, SKY_MARGIN_Y)
+
+    /** How many short breaks ended between each two stars in a row: sessions.size - 1 counts (both in time order). */
+    fun breaksBetween(sessions: List<Session>, breaks: List<Session>): List<Int> =
+        sessions.zipWithNext { a, b -> breaks.count { it.end > a.end && it.end < b.end } }
+
+    // -- periods: what the stars sheet shows at once ------------------------------------
+
+    val PERIODS = listOf("day", "week", "month", "year")
+
+    fun periodStart(period: String, day: LocalDate): LocalDate = when (period) {
+        "week" -> weekStart(day)
+        "month" -> day.withDayOfMonth(1)
+        "year" -> day.withDayOfYear(1)
+        else -> day
+    }
+
+    /** The start of the period [n] periods after the one starting at [start]. */
+    fun periodShift(period: String, start: LocalDate, n: Long): LocalDate = when (period) {
+        "week" -> start.plusWeeks(n)
+        "month" -> start.plusMonths(n)
+        "year" -> start.plusYears(n)
+        else -> start.plusDays(n)
+    }
+
+    /** Every day of the period starting at [start]. */
+    fun periodDays(period: String, start: LocalDate): List<LocalDate> {
+        val end = periodShift(period, start, 1)
+        return generateSequence(start) { it.plusDays(1) }.takeWhile { it < end }.toList()
     }
 
     /** Longer sessions make bigger stars (a 25-minute one is 1). */

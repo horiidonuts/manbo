@@ -1,5 +1,5 @@
 Name:           manbo
-Version:        0.8.0
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        A tiny pastel Pomodoro timer
 License:        MIT AND LicenseRef-Splice-Sounds
@@ -54,6 +54,12 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/gnome-shell/extensions/manbo@horiidonuts.github.io/
 
 %changelog
+* Tue Dec 22 2026 horiidonuts <horiidonuts@users.noreply.github.com> - 0.9.0-1
+- Stars: a Day / Week / Month / Year picker (opens on the day); click a day
+  in the month or the year to see it up close
+- Short breaks are kept too and show as a dot between two stars
+- Shorter focus button sound; with space turned off, focus gets the plain click
+
 * Mon Dec 21 2026 horiidonuts <horiidonuts@users.noreply.github.com> - 0.8.0-1
 - Space while focusing: when a focus session starts the window pulls back a
   little and fades into a night sky with drifting, now and then twinkling

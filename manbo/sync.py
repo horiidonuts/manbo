@@ -10,12 +10,14 @@ Wire protocol: one JSON object per line over TCP.
     pc:    {"t":"challenge","nonce":n2,"proof":hmac(key, "manbo1|pc|n1|n2")}
     phone: {"t":"auth","proof":hmac(key, "manbo1|phone|n1|n2")}
     then both: {"t":"state","timer":{..},"durations":{..}} on every change,
-    and {"t":"history","sessions":[[end, minutes], ..]}: everything once after
-    connecting (in chunks), then each focus session as it finishes,
+    and {"t":"history","sessions":[[end, minutes], ..],"breaks":[..]}: everything
+    once after connecting (in chunks), then each focus session / short break as
+    it finishes,
     phone: {"t":"ping"} every minute, pc: {"t":"pong"}
 
 History is a set keyed by the session's end time (the same on every synced
-device), so both sides just merge what they get. Older versions ignore it.
+device), so both sides just merge what they get. Older versions ignore it
+(and "breaks", which came later: they only read "sessions").
 
 Both parts of a state carry a stamp (wall-clock ms of the last user action)
 and the id of the device it happened on; the newest one wins. A device that
@@ -221,7 +223,7 @@ class SyncServer(GObject.Object):
         self._peers = []
         timer.connect("changed", lambda *_: self._broadcast())
         if history is not None:
-            history.connect("added", lambda _h, sessions: self._send_history(sessions))
+            history.connect("added", lambda _h, new: self._send_history(new["sessions"], new["breaks"]))
         settings.connect("changed", self._on_settings_changed)
         if self.paired:
             self.start()
@@ -322,7 +324,7 @@ class SyncServer(GObject.Object):
         print(f"manbo: sync: {peer.name} connected")
         peer.send(self._state())
         if self._history is not None:
-            self._send_history(self._history.wire(), [peer])
+            self._send_history(self._history.wire(), self._history.wire_breaks(), [peer])
         self.emit("peers-changed")
 
     def peer_gone(self, peer):
@@ -379,19 +381,24 @@ class SyncServer(GObject.Object):
             self._applying = False
         self._broadcast()   # other phones, if any (the sender ignores what it already has)
 
-    def _send_history(self, sessions, peers=None):
+    def _send_history(self, sessions, breaks=(), peers=None):
+        # sessions first, then breaks; "sessions" is always there for older phones
+        msgs = [{"t": "history", "sessions": sessions[i:i + HISTORY_CHUNK]}
+                for i in range(0, len(sessions), HISTORY_CHUNK)]
+        msgs += [{"t": "history", "sessions": [], "breaks": breaks[i:i + HISTORY_CHUNK]}
+                 for i in range(0, len(breaks), HISTORY_CHUNK)]
         for peer in list(peers if peers is not None else self._peers):
-            for i in range(0, len(sessions), HISTORY_CHUNK):
+            for msg in msgs:
                 if peer.authed:
-                    peer.send({"t": "history", "sessions": sessions[i:i + HISTORY_CHUNK]})
+                    peer.send(msg)
 
     def apply_history(self, sender, msg):
-        sessions = msg.get("sessions")
-        if self._history is None or not isinstance(sessions, list):
+        sessions, breaks = msg.get("sessions", []), msg.get("breaks", [])
+        if self._history is None or not isinstance(sessions, list) or not isinstance(breaks, list):
             return
-        new = self._history.merge(sessions)
-        if new:   # other phones, if any
-            self._send_history(new, [p for p in self._peers if p is not sender])
+        new_sessions, new_breaks = self._history.merge(sessions, breaks)
+        if new_sessions or new_breaks:   # other phones, if any
+            self._send_history(new_sessions, new_breaks, [p for p in self._peers if p is not sender])
 
     def _on_settings_changed(self, _settings, key):
         if key in DURATIONS.values() and not self._applying:

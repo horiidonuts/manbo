@@ -21,6 +21,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -147,32 +152,76 @@ internal fun starPath(cx: Float, cy: Float, r: Float) = Path().apply {
 }
 
 private data class DrawnStar(val x: Float, val y: Float, val session: Session)
+private data class DayCell(val left: Float, val top: Float, val right: Float, val bottom: Float, val day: LocalDate)
+
+// how tall each period's sky is, dp
+private val SKY_HEIGHTS_DP = mapOf("day" to 260f, "week" to 300f, "month" to 330f, "year" to 320f)
+private const val MONTH_HEAD_DP = 20f   // the day names over the month's grid
+private const val YEAR_LABELS_DP = 30f  // the month names left of the year's rows
+
+private fun monthName(month: Int, full: Boolean = false) = java.time.Month.of(month)
+    .getDisplayName(if (full) DateTextStyle.FULL_STANDALONE else DateTextStyle.SHORT_STANDALONE, Lang.locale)
+private fun shortDate(x: LocalDate) = t("${monthName(x.monthValue)} ${x.dayOfMonth}", "${x.dayOfMonth} ${monthName(x.monthValue)}")
+private fun plural(n: Int) = t(if (n == 1) "1 star" else "$n stars", "$n yıldız")
+private val PERIOD_NAMES get() = listOf(t("Day", "Gün"), t("Week", "Hafta"), t("Month", "Ay"), t("Year", "Yıl"))
+
+/** 0 = the period today is in, 1 = the one before it, null = any other. */
+private fun relative(period: String, start: LocalDate, today: LocalDate): Int? {
+    val now = StarMath.periodStart(period, today)
+    return when (start) {
+        now -> 0
+        StarMath.periodShift(period, now, -1) -> 1
+        else -> null
+    }
+}
+
+private fun periodTitle(period: String, start: LocalDate, today: LocalDate): String {
+    val rel = relative(period, start, today)
+    return when (period) {
+        "day" -> rel?.let { listOf(t("Today", "Bugün"), t("Yesterday", "Dün"))[it] }
+            ?: "${DAY_NAMES[start.dayOfWeek.value - 1]} ${shortDate(start)}"
+        "week" -> rel?.let { listOf(t("This week", "Bu hafta"), t("Last week", "Geçen hafta"))[it] }
+            ?: "${shortDate(start)} – ${shortDate(start.plusDays(6))}"
+        "month" -> rel?.let { listOf(t("This month", "Bu ay"), t("Last month", "Geçen ay"))[it] }
+            ?: "${monthName(start.monthValue, full = true)} ${start.year}"
+        else -> rel?.let { listOf(t("This year", "Bu yıl"), t("Last year", "Geçen yıl"))[it] } ?: "${start.year}"
+    }
+}
+
+/** "today", "last week", "that month": for the stats. */
+private fun periodPhrase(period: String, start: LocalDate, today: LocalDate): String {
+    val i = relative(period, start, today) ?: 2
+    return when (period) {
+        "day" -> listOf(t("today", "bugün"), t("yesterday", "dün"), t("that day", "o gün"))
+        "week" -> listOf(t("this week", "bu hafta"), t("last week", "geçen hafta"), t("that week", "o hafta"))
+        "month" -> listOf(t("this month", "bu ay"), t("last month", "geçen ay"), t("that month", "o ay"))
+        else -> listOf(t("this year", "bu yıl"), t("last year", "geçen yıl"), t("that year", "o yıl"))
+    }[i]
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StarsSheet(theme: String, onDismiss: () -> Unit) {
     val sessions by HistoryStore.sessions.collectAsStateWithLifecycle()
+    val breakList by HistoryStore.breaks.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     val days = remember(sessions) { StarMath.byDay(sessions) }
-    val thisMonday = StarMath.weekStart(today)
-    val first = days.keys.minOrNull()?.let(StarMath::weekStart) ?: thisMonday
-    var offset by remember { mutableIntStateOf(0) }
-    val monday = thisMonday.minusWeeks(offset.toLong())
+    val breaks = remember(breakList) { StarMath.byDay(breakList) }
+    var period by remember { mutableStateOf(SettingsStore.value.starsPeriod) }
+    var start by remember { mutableStateOf(StarMath.periodStart(period, today)) }
     var picked by remember { mutableStateOf<Session?>(null) }
-
-    val weekLabel = when (offset) {
-        0 -> t("This week", "Bu hafta")
-        1 -> t("Last week", "Geçen hafta")
-        else -> {
-            val sunday = monday.plusDays(6)
-            fun d(x: LocalDate): String {
-                val month = x.month.getDisplayName(DateTextStyle.SHORT, Lang.locale)
-                return t("$month ${x.dayOfMonth}", "${x.dayOfMonth} $month")
-            }
-            "${d(monday)} – ${d(sunday)}"
-        }
+    var menu by remember { mutableStateOf(false) }
+    fun show(p: String, day: LocalDate) {
+        period = p
+        start = StarMath.periodStart(p, day)
+        picked = null
+        SettingsStore.update { it.copy(starsPeriod = p) }
     }
+    val now = StarMath.periodStart(period, today)
+    val first = days.keys.minOrNull()?.let { StarMath.periodStart(period, it) } ?: now
     val s = StarMath.summary(days, sessions.size, today)
+    val shown = StarMath.periodDays(period, start).flatMap { days[it].orEmpty() }
+    val phrase = periodPhrase(period, start, today)
 
     val colors = skyColors(theme)
     // room under the stats: scrolled all the way down, they sit in the middle of the open sheet
@@ -188,25 +237,43 @@ fun StarsSheet(theme: String, onDismiss: () -> Unit) {
     // the sky runs edge to edge and down to the very bottom, under the navigation bar too
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HORIZON_STOPS[0].second,
         contentColor = Color(0xFF2A2140), contentWindowInsets = { WindowInsets(0) }) {
-        // the twilight behind everything: title, week, stars and stats all sit on one sky
+        // the twilight behind everything: title, period, stars and stats all sit on one sky
         Column(Modifier.verticalScroll(rememberScrollState()).drawBehind { paintSky(colors.star) }) {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(t("Your stars", "Yıldızların"), style = TextStyle(fontFamily = MontserratBold, fontSize = 22.sp),
-                    modifier = Modifier.padding(start = 4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { offset++; picked = null }, enabled = monday > first) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = t("Previous week", "Önceki hafta"))
+                    Text(t("Your stars", "Yıldızların"), style = TextStyle(fontFamily = MontserratBold, fontSize = 22.sp),
+                        modifier = Modifier.padding(start = 4.dp).weight(1f))
+                    // day / week / month / year
+                    Box {
+                        TextButton(onClick = { menu = true }) {
+                            Text(PERIOD_NAMES[StarMath.PERIODS.indexOf(period)],
+                                style = TextStyle(fontFamily = MontserratMedium, fontSize = 15.sp), color = Color(0xFF2A2140))
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Color(0xFF2A2140))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            StarMath.PERIODS.forEachIndexed { i, p ->
+                                DropdownMenuItem(text = { Text(PERIOD_NAMES[i]) }, onClick = {
+                                    menu = false
+                                    if (p != period) show(p, today)
+                                })
+                            }
+                        }
                     }
-                    Text(weekLabel, style = TextStyle(fontFamily = MontserratMedium, fontSize = 16.sp),
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { start = StarMath.periodShift(period, start, -1); picked = null }, enabled = start > first) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = t("Previous", "Önceki"))
+                    }
+                    Text(periodTitle(period, start, today), style = TextStyle(fontFamily = MontserratMedium, fontSize = 16.sp),
                         textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { offset--; picked = null }, enabled = offset > 0) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = t("Next week", "Sonraki hafta"))
+                    IconButton(onClick = { start = StarMath.periodShift(period, start, 1); picked = null }, enabled = start < now) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = t("Next", "Sonraki"))
                     }
                 }
             }
             Column(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.height(FADE_DP.dp))
-                Sky(monday, days, colors, today, onPick = { picked = it })
+                Sky(period, start, days, breaks, colors, today, onPick = { picked = it }, onDay = { show("day", it) })
                 Column(Modifier.padding(horizontal = 20.dp).onSizeChanged { statsHeight = it.height },
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -214,24 +281,19 @@ fun StarsSheet(theme: String, onDismiss: () -> Unit) {
                             val t = Instant.ofEpochMilli(it.end).atZone(ZoneId.systemDefault())
                             "%s %02d:%02d · %s".format(DAY_NAMES[t.dayOfWeek.value - 1], t.hour, t.minute,
                                 StarMath.formatMinutes(it.minutes))
-                        } ?: t("Tap a star to see when it lit up ✨", "Ne zaman yandığını görmek için bir yıldıza dokun ✨"),
+                        } ?: if (period == "month" || period == "year")
+                            t("Tap a day to see it up close ✨", "Yakından görmek için bir güne dokun ✨")
+                            else t("Tap a star to see when it lit up ✨", "Ne zaman yandığını görmek için bir yıldıza dokun ✨"),
                         style = TextStyle(fontSize = 13.sp), color = colors.star.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Stat(t(if (s.todayStars == 1) "1 star" else "${s.todayStars} stars", "${s.todayStars} yıldız"),
-                            t("today", "bugün") + if (s.todayStars > 0) " · ${StarMath.formatMinutes(s.todayMinutes)}" else "",
-                            colors, Modifier.weight(1f))
+                        Stat(plural(shown.size), phrase, colors, Modifier.weight(1f))
                         Stat("${s.streak}", t(if (s.streak == 1) "day in a row" else "days in a row", "gün üst üste"),
                             colors, Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Stat(StarMath.formatMinutes(StarMath.weekMinutes(days, monday)),
-                            when (offset) {
-                                0 -> t("focused this week", "bu hafta odak")
-                                1 -> t("focused last week", "geçen hafta odak")
-                                else -> t("focused that week", "o hafta odak")
-                            },
+                        Stat(StarMath.formatMinutes(shown.sumOf { it.minutes }), t("focused $phrase", "$phrase odak"),
                             colors, Modifier.weight(1f))
                         Stat("${s.totalStars}", t(if (s.totalStars == 1) "star in all" else "stars in all", "toplam yıldız"),
                             colors, Modifier.weight(1f))
@@ -254,75 +316,214 @@ private fun Stat(value: String, caption: String, colors: SkyColors, modifier: Mo
     }
 }
 
+/** What the sky's drawing needs besides the DrawScope. */
+private class SkyPaint(
+    val measurer: androidx.compose.ui.text.TextMeasurer, val star: Color, val today: LocalDate,
+    val drawn: MutableList<DrawnStar>, val cells: MutableList<DayCell>,
+)
+
+/** The stars of one period: a day, a week (a column a day), a month (a calendar) or a year. */
 @Composable
 private fun Sky(
-    monday: LocalDate, days: Map<LocalDate, List<Session>>, colors: SkyColors, today: LocalDate,
-    onPick: (Session?) -> Unit,
+    period: String, start: LocalDate, days: Map<LocalDate, List<Session>>, breaks: Map<LocalDate, List<Session>>,
+    colors: SkyColors, today: LocalDate, onPick: (Session?) -> Unit, onDay: (LocalDate) -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val drawn = remember { ArrayList<DrawnStar>() }
-    val emptyText = if (monday == StarMath.weekStart(today))
-        t("The sky's a little empty… shall we light the first star? 🌙", "Gökyüzü biraz boş… ilk yıldızı yakalım mı? 🌙")
-        else t("A quiet week in the sky 🌙", "Gökyüzü bu hafta sessizdi 🌙")
+    val cells = remember { ArrayList<DayCell>() }
+    val wide = period == "month" || period == "year"
     Canvas(
         Modifier
             .fillMaxWidth()
-            .height(300.dp)
-            .pointerInput(drawn) {
+            .padding(horizontal = if (wide) 8.dp else 0.dp)
+            .height(SKY_HEIGHTS_DP.getValue(period).dp)
+            .pointerInput(drawn, cells) {
                 detectTapGestures { at ->
+                    cells.firstOrNull { at.x >= it.left && at.x < it.right && at.y >= it.top && at.y < it.bottom }
+                        ?.let { return@detectTapGestures onDay(it.day) }
                     val best = drawn.minByOrNull { hypot(it.x - at.x, it.y - at.y) }
                     onPick(best?.takeIf { hypot(it.x - at.x, it.y - at.y) < 28.dp.toPx() }?.session)
                 }
             },
     ) {
         drawn.clear()
-        val w = size.width
-        val h = size.height
-        val colW = w / 7
-        val skyH = h - LABEL_BAND_DP.dp.toPx()
-        val starR = min(STAR_R_DP.dp.toPx(), colW * 0.1f)   // a narrow sky gets smaller stars
-
+        cells.clear()
         // (the twilight itself, stardust included, is paintSky behind the whole sheet)
-        var any = false
-        for (i in 0 until 7) {
-            val day = monday.plusDays(i.toLong())
-            val list = days[day].orEmpty()
-            val x0 = i * colW
-            if (day == today) {   // brightest at its name, fading out at both ends
-                drawRect(Brush.verticalGradient(0f to colors.star.copy(alpha = 0f), 0.8f to colors.star.copy(alpha = 0.10f),
-                    1f to colors.star.copy(alpha = 0f)),
-                    topLeft = Offset(x0 + 4.dp.toPx(), 0f), size = androidx.compose.ui.geometry.Size(colW - 8.dp.toPx(), h))
-            }
-            val alpha = when {
-                day == today -> 0.95f
-                day > today -> 0.35f
-                else -> 0.6f
-            }
-            val style = TextStyle(color = colors.star.copy(alpha = alpha), fontSize = 11.sp,
-                fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal)
-            label(measurer, DAY_NAMES[i], x0 + colW / 2, skyH + 8.dp.toPx(), style)
-            label(measurer, "${day.dayOfMonth}", x0 + colW / 2, skyH + 22.dp.toPx(), style)
-
-            if (list.isEmpty()) continue
-            any = true
-            val pts = StarMath.layoutDay(day, list.size).map { (px, py) ->
-                Offset(x0 + px.toFloat() * colW, 6.dp.toPx() + py.toFloat() * (skyH - 12.dp.toPx()))
-            }
-            // the constellation's lines, in the order the stars were earned
-            for (j in 1 until pts.size) {
-                drawLine(colors.star.copy(alpha = 0.32f), pts[j - 1], pts[j], strokeWidth = 1.2f * density)
-            }
-            for ((p, session) in pts.zip(list)) {
-                val r = starR * StarMath.starScale(session.minutes).toFloat()
-                drawCircle(Brush.radialGradient(listOf(colors.star.copy(alpha = 0.34f), colors.star.copy(alpha = 0f)),
-                    center = p, radius = r * 2.4f), r * 2.4f, p)
-                drawPath(starPath(p.x, p.y, r), colors.star)
-                drawn += DrawnStar(p.x, p.y, session)
-            }
+        val sp = SkyPaint(measurer, colors.star, today, drawn, cells)
+        when (period) {
+            "day" -> drawDay(sp, start, days, breaks)
+            "week" -> drawWeek(sp, start, days, breaks)
+            "month" -> drawMonth(sp, start, days, breaks)
+            else -> drawYear(sp, start, days)
         }
-        if (!any) label(measurer, emptyText, w / 2, skyH / 2 - 16.dp.toPx(),
-            TextStyle(color = colors.star.copy(alpha = 0.75f), fontSize = 13.sp, textAlign = TextAlign.Center),
-            maxWidth = (w - 64.dp.toPx()).toInt())
+    }
+}
+
+/** A day's stars joined in the order they were earned; a short break in between is a dot on the
+ *  way, with the line stopping short of it on both sides: star — • — star (like the desktop). */
+private fun DrawScope.constellation(
+    sp: SkyPaint, pts: List<Offset>, sessions: List<Session>, breaks: List<Session>, starR: Float, dotR: Float,
+    record: Boolean = true,
+) {
+    val star = sp.star
+    val gap = dotR + maxOf(2.dp.toPx(), dotR * 1.4f)
+    val width = (starR * 0.16f).coerceIn(0.8f * density, 1.4f * density)
+    val counts = StarMath.breaksBetween(sessions, breaks)
+    val dots = ArrayList<Offset>()
+    for (i in 0 until pts.size - 1) {
+        val a = pts[i]
+        val b = pts[i + 1]
+        val n = counts[i]
+        val nodes = listOf(a) + (1..n).map { k -> a + (b - a) * (k / (n + 1f)) } + listOf(b)
+        dots += nodes.subList(1, nodes.size - 1)
+        for (j in 0 until nodes.size - 1) {
+            val p = nodes[j]
+            val q = nodes[j + 1]
+            val length = (q - p).getDistance()
+            val g0 = if (j > 0) gap else 0f                  // a dot at this end: stop short of it
+            val g1 = if (j < nodes.size - 2) gap else 0f
+            if (length <= g0 + g1 + density) continue
+            drawLine(star.copy(alpha = 0.32f), p + (q - p) * (g0 / length), p + (q - p) * (1 - g1 / length), strokeWidth = width)
+        }
+    }
+    for (d in dots) drawCircle(star.copy(alpha = 0.75f), dotR, d)
+    for ((p, session) in pts.zip(sessions)) {
+        val r = starR * StarMath.starScale(session.minutes).toFloat()
+        drawCircle(Brush.radialGradient(listOf(star.copy(alpha = 0.34f), star.copy(alpha = 0f)),
+            center = p, radius = r * 2.4f), r * 2.4f, p)
+        drawPath(starPath(p.x, p.y, r), star)
+        if (record) sp.drawn += DrawnStar(p.x, p.y, session)
+    }
+}
+
+private fun DrawScope.empty(sp: SkyPaint, text: String, h: Float) = label(sp.measurer, text, size.width / 2, h / 2 - 16.dp.toPx(),
+    TextStyle(color = sp.star.copy(alpha = 0.75f), fontSize = 13.sp, textAlign = TextAlign.Center),
+    maxWidth = (size.width - 64.dp.toPx()).toInt())
+
+private fun DrawScope.drawDay(sp: SkyPaint, day: LocalDate, days: Map<LocalDate, List<Session>>, breaks: Map<LocalDate, List<Session>>) {
+    val sessions = days[day].orEmpty()
+    if (sessions.isEmpty()) {
+        return empty(sp, if (day == sp.today)
+            t("The sky's a little empty… shall we light the first star? 🌙", "Gökyüzü biraz boş… ilk yıldızı yakalım mı? 🌙")
+            else t("A quiet day in the sky 🌙", "Gökyüzü o gün sessizdi 🌙"), size.height)
+    }
+    val aspect = StarMath.SKY_ASPECT.toFloat()
+    val bw = min(size.width - 32.dp.toPx(), (size.height - 24.dp.toPx()) / aspect)   // the day's box, as big as fits
+    val bh = bw * aspect
+    val x0 = (size.width - bw) / 2
+    val y0 = (size.height - bh) / 2
+    val pts = StarMath.layoutSky(day, sessions.size).map { (px, py) -> Offset(x0 + px.toFloat() * bw, y0 + py.toFloat() * bh) }
+    constellation(sp, pts, sessions, breaks[day].orEmpty(), STAR_R_DP.dp.toPx() * 1.3f, 2.4.dp.toPx())
+}
+
+private fun DrawScope.drawWeek(sp: SkyPaint, monday: LocalDate, days: Map<LocalDate, List<Session>>, breaks: Map<LocalDate, List<Session>>) {
+    val w = size.width
+    val h = size.height
+    val colW = w / 7
+    val skyH = h - LABEL_BAND_DP.dp.toPx()
+    val starR = min(STAR_R_DP.dp.toPx(), colW * 0.1f)   // a narrow sky gets smaller stars
+    var any = false
+    for (i in 0 until 7) {
+        val day = monday.plusDays(i.toLong())
+        val list = days[day].orEmpty()
+        val x0 = i * colW
+        if (day == sp.today) {   // brightest at its name, fading out at both ends
+            drawRect(Brush.verticalGradient(0f to sp.star.copy(alpha = 0f), 0.8f to sp.star.copy(alpha = 0.10f),
+                1f to sp.star.copy(alpha = 0f)),
+                topLeft = Offset(x0 + 4.dp.toPx(), 0f), size = androidx.compose.ui.geometry.Size(colW - 8.dp.toPx(), h))
+        }
+        val alpha = when {
+            day == sp.today -> 0.95f
+            day > sp.today -> 0.35f
+            else -> 0.6f
+        }
+        val style = TextStyle(color = sp.star.copy(alpha = alpha), fontSize = 11.sp,
+            fontWeight = if (day == sp.today) FontWeight.Bold else FontWeight.Normal)
+        label(sp.measurer, DAY_NAMES[i], x0 + colW / 2, skyH + 8.dp.toPx(), style)
+        label(sp.measurer, "${day.dayOfMonth}", x0 + colW / 2, skyH + 22.dp.toPx(), style)
+
+        if (list.isEmpty()) continue
+        any = true
+        val pts = StarMath.layoutDay(day, list.size).map { (px, py) ->
+            Offset(x0 + px.toFloat() * colW, 6.dp.toPx() + py.toFloat() * (skyH - 12.dp.toPx()))
+        }
+        constellation(sp, pts, list, breaks[day].orEmpty(), starR, 1.8.dp.toPx())
+    }
+    if (!any) empty(sp, if (monday == StarMath.weekStart(sp.today))
+        t("The sky's a little empty… shall we light the first star? 🌙", "Gökyüzü biraz boş… ilk yıldızı yakalım mı? 🌙")
+        else t("A quiet week in the sky 🌙", "Gökyüzü bu hafta sessizdi 🌙"), skyH)
+}
+
+private fun DrawScope.drawMonth(sp: SkyPaint, first: LocalDate, days: Map<LocalDate, List<Session>>, breaks: Map<LocalDate, List<Session>>) {
+    val gridStart = StarMath.weekStart(first)
+    val last = StarMath.periodShift("month", first, 1).minusDays(1)
+    val rows = ((StarMath.weekStart(last).toEpochDay() - gridStart.toEpochDay()) / 7 + 1).toInt()
+    val head = MONTH_HEAD_DP.dp.toPx()
+    val colW = size.width / 7
+    val rowH = (size.height - head) / rows
+    for (i in 0 until 7) {
+        label(sp.measurer, DAY_NAMES[i], (i + 0.5f) * colW, 2.dp.toPx(), TextStyle(color = sp.star.copy(alpha = 0.55f), fontSize = 10.sp))
+    }
+    val aspect = StarMath.SKY_ASPECT.toFloat()
+    var day = first
+    while (day <= last) {
+        val i = (day.toEpochDay() - gridStart.toEpochDay()).toInt()
+        val x0 = (i % 7) * colW
+        val y0 = head + (i / 7) * rowH
+        sp.cells += DayCell(x0, y0, x0 + colW, y0 + rowH, day)
+        // each day a pane of night, today a little brighter
+        drawRoundRect(sp.star.copy(alpha = if (day == sp.today) 0.13f else 0.05f), Offset(x0 + 2.dp.toPx(), y0 + 2.dp.toPx()),
+            androidx.compose.ui.geometry.Size(colW - 4.dp.toPx(), rowH - 4.dp.toPx()),
+            androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
+        val alpha = when {
+            day == sp.today -> 0.95f
+            day > sp.today -> 0.3f
+            else -> 0.55f
+        }
+        val number = sp.measurer.measure("${day.dayOfMonth}", TextStyle(color = sp.star.copy(alpha = alpha), fontSize = 9.sp,
+            fontWeight = if (day == sp.today) FontWeight.Bold else FontWeight.Normal))
+        drawText(number, topLeft = Offset(x0 + 6.dp.toPx(), y0 + 3.dp.toPx()))
+
+        val list = days[day].orEmpty()
+        if (list.isNotEmpty()) {
+            // its constellation, the same shape as in the day view, in what's left of the cell
+            val top = 13.dp.toPx()
+            val bw = min(colW - 8.dp.toPx(), (rowH - top - 2.dp.toPx()) / aspect)
+            val bh = bw * aspect
+            val bx = x0 + (colW - bw) / 2
+            val by = y0 + top + (rowH - top - 2.dp.toPx() - bh) / 2
+            val pts = StarMath.layoutSky(day, list.size).map { (px, py) -> Offset(bx + px.toFloat() * bw, by + py.toFloat() * bh) }
+            constellation(sp, pts, list, breaks[day].orEmpty(), maxOf(2.dp.toPx(), bw * 0.045f), 0.9.dp.toPx(), record = false)
+        }
+        day = day.plusDays(1)
+    }
+}
+
+private fun DrawScope.drawYear(sp: SkyPaint, first: LocalDate, days: Map<LocalDate, List<Session>>) {
+    val labels = YEAR_LABELS_DP.dp.toPx()
+    val cellW = (size.width - labels - 4.dp.toPx()) / 31
+    val rowH = size.height / 12
+    for (m in 1..12) {
+        val cy = (m - 0.5f) * rowH
+        val current = sp.today.year == first.year && sp.today.monthValue == m
+        val name = sp.measurer.measure(monthName(m), TextStyle(color = sp.star.copy(alpha = if (current) 0.9f else 0.55f),
+            fontSize = 10.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal))
+        drawText(name, topLeft = Offset(labels - 5.dp.toPx() - name.size.width, cy - name.size.height / 2f))
+        for (d in 1..first.withMonth(m).lengthOfMonth()) {
+            val day = LocalDate.of(first.year, m, d)
+            val c = Offset(labels + (d - 0.5f) * cellW, cy)
+            sp.cells += DayCell(c.x - cellW / 2, cy - rowH / 2, c.x + cellW / 2, cy + rowH / 2, day)
+            val n = days[day]?.size ?: 0
+            if (day == sp.today) drawCircle(sp.star.copy(alpha = 0.18f), min(cellW, rowH) * 0.48f, c)
+            if (n == 0) {   // a speck of dust keeps the shape of the year
+                drawCircle(sp.star.copy(alpha = if (day > sp.today) 0.08f else 0.18f), 0.8.dp.toPx(), c)
+                continue
+            }
+            val r = min(cellW, rowH) * minOf(0.42f, 0.22f + 0.04f * n)   // more stars that day, a bigger star
+            drawCircle(Brush.radialGradient(listOf(sp.star.copy(alpha = 0.3f), sp.star.copy(alpha = 0f)),
+                center = c, radius = r * 1.8f), r * 1.8f, c)
+            drawPath(starPath(c.x, c.y, r), sp.star)
+        }
     }
 }
 

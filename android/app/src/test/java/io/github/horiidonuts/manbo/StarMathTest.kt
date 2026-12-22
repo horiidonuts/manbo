@@ -14,6 +14,12 @@ class StarMathTest {
         Triple(LocalDate.of(2026, 11, 17), 9, doubleArrayOf(0.7105686841346324, 0.14451171142980457, 0.43976148737129445, 0.21078105194768684, 0.7552483260875051, 0.24954268526584145, 0.3627186827330991, 0.36303136991744317, 0.306028344433553, 0.48636637220038886, 0.33468727871261916, 0.6529296834449487, 0.7368682597542666, 0.7036433683901633, 0.6015100056898534, 0.578879268361273, 0.6157052805208066, 0.42690295871574246)),
     )
 
+    private val skyLayouts = listOf(
+        Triple(LocalDate.of(2026, 12, 22), 5, doubleArrayOf(0.5622170527838171, 0.6608816726040095, 0.7527539079935235, 0.4447932842782598, 0.8841476992048725, 0.48627576939503603, 0.7501599152833254, 0.21465771769091224, 0.5749685068714002, 0.3906248133908987)),
+        Triple(LocalDate.of(2026, 1, 1), 12, doubleArrayOf(0.2949677512794733, 0.5687495987536386, 0.36893562185260237, 0.1605667748504095, 0.2518986618787138, 0.3828602409739098, 0.311498865293674, 0.7769448523500837, 0.4654890280630617, 0.7975596468203713, 0.5084411851805754, 0.5320399172530779, 0.5997793069805986, 0.3023479262078617, 0.7435180499102994, 0.13850544572485474, 0.918903036281328, 0.25521790860948784, 0.8279064065838628, 0.6353509138387712, 0.9135273060717441, 0.8325213839867168, 0.7047205220113191, 0.7531448593824427)),
+        Triple(LocalDate.of(2027, 2, 28), 3, doubleArrayOf(0.6702397355157881, 0.15208633170928806, 0.6173213565894677, 0.422046400734322, 0.4302597057291909, 0.2678041067414308)),
+    )
+
     @Test fun mulberry32MatchesDesktop() {
         val r = StarMath.Mulberry32(1)
         for (x in mulberry1) assertEquals(x, r.next(), 1e-15)
@@ -28,6 +34,30 @@ class StarMathTest {
                 assertEquals("$day star $i y", flat[2 * i + 1], p.second, 1e-9)
             }
         }
+    }
+
+    @Test fun skyLayoutMatchesDesktop() {
+        for ((day, n, flat) in skyLayouts) {
+            val pts = StarMath.layoutSky(day, n)
+            assertEquals(n, pts.size)
+            for ((i, p) in pts.withIndex()) {
+                assertEquals("$day star $i x", flat[2 * i], p.first, 1e-9)
+                assertEquals("$day star $i y", flat[2 * i + 1], p.second, 1e-9)
+            }
+        }
+    }
+
+    @Test fun breaksSitBetweenTheirStars() {   // same case as the desktop's breaks_between
+        val stars = listOf(10L, 20L, 30L, 40L).map { Session(it, 25) }
+        val breaks = listOf(5L, 15L, 20L, 25L, 26L, 40L).map { Session(it, 5) }
+        assertEquals(listOf(1, 2, 0), StarMath.breaksBetween(stars, breaks))
+    }
+
+    @Test fun periodsStepByCalendar() {
+        assertEquals(LocalDate.of(2027, 1, 1), StarMath.periodShift("month", LocalDate.of(2026, 12, 1), 1))
+        assertEquals(29, StarMath.periodDays("month", LocalDate.of(2028, 2, 1)).size)
+        assertEquals(366, StarMath.periodDays("year", LocalDate.of(2028, 1, 1)).size)
+        assertEquals(LocalDate.of(2026, 12, 21), StarMath.periodStart("week", LocalDate.of(2026, 12, 27)))
     }
 
     @Test fun earlierStarsStayPutAsTheDayGrows() {

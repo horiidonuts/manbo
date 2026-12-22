@@ -432,8 +432,9 @@ object SyncLink {
         }
         send(JSONObject().put("t", "auth").put("proof", proof(p.key, "phone", n1, n2)))
         s.soTimeout = SILENCE_MS
-        // our stars, all of them once (the PC merges them with its own and sends us its own)
+        // our stars and breaks, all of them once (the PC merges them with its own and sends us its own)
         for (chunk in HistoryStore.sessions.value.chunked(HISTORY_CHUNK)) send(historyMessage(chunk))
+        for (chunk in HistoryStore.breaks.value.chunked(HISTORY_CHUNK)) send(historyMessage(emptyList(), chunk))
 
         coroutineScope {
             // a failed write closes the socket, which ends the read below
@@ -447,7 +448,7 @@ object SyncLink {
             }
             val stars = launch {
                 try {
-                    HistoryStore.added.collect { send(historyMessage(it)) }
+                    HistoryStore.added.collect { send(historyMessage(it.sessions, it.breaks)) }
                 } catch (e: Exception) {
                     runCatching { s.close() }
                     throw e
@@ -470,7 +471,7 @@ object SyncLink {
                     val m = JSONObject(line)
                     when (m.optString("t")) {
                         "state" -> withContext(Dispatchers.Main) { applyRemote(m) }
-                        "history" -> m.optJSONArray("sessions")?.let(HistoryStore::merge)
+                        "history" -> HistoryStore.merge(m.optJSONArray("sessions"), m.optJSONArray("breaks"))
                     }
                     if (_status.value.state != State.CONNECTED) _status.value = Status(State.CONNECTED, p.name)
                 }
@@ -484,8 +485,11 @@ object SyncLink {
 
     // -- state -----------------------------------------------------------------------
 
-    private fun historyMessage(list: List<Session>) =
-        JSONObject().put("t", "history").put("sessions", HistoryStore.toJson(list))
+    // "sessions" always there: older PCs only read that (breaks came later)
+    private fun historyMessage(sessions: List<Session>, breaks: List<Session> = emptyList()) =
+        JSONObject().put("t", "history").put("sessions", HistoryStore.toJson(sessions)).apply {
+            if (breaks.isNotEmpty()) put("breaks", HistoryStore.toJson(breaks))
+        }
 
     private fun stateMessage(): JSONObject {
         val t = TimerEngine.value

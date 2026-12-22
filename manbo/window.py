@@ -400,7 +400,9 @@ class ManboWindow(Adw.ApplicationWindow):
 
     def _on_button_moved(self, _button, down):
         if self.settings["button_sounds"]:
-            press = "press_focus" if self.timer.mode == FOCUS else "press"
+            # the synth note belongs to space: without it, the plain click
+            spacey = self.timer.mode == FOCUS and self.settings["space_during_focus"]
+            press = "press_focus" if spacey else "press"
             self.sounds.play(press if down else "pop")
 
     def _on_settings_changed(self, _settings, key):

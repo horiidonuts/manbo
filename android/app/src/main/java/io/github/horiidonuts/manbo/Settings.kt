@@ -20,6 +20,7 @@ data class Settings(
     val dndDuringFocus: Boolean = false,
     val syncInBackground: Boolean = true,   // stay connected to the paired PC while closed
     val language: String = "system",        // system / en / tr (Strings.kt)
+    val starsPeriod: String = "day",        // what the stars sheet shows: day / week / month / year
     // when / on which device the durations last changed (they sync with the PC; newest wins)
     val durStamp: Long = 0,
     val durBy: String = "",
@@ -71,6 +72,7 @@ object SettingsStore {
             dndDuringFocus = prefs.getBoolean("dnd_during_focus", d.dndDuringFocus),
             syncInBackground = prefs.getBoolean("sync_background", d.syncInBackground),
             language = prefs.getString("language", d.language) ?: d.language,
+            starsPeriod = prefs.getString("stars_period", d.starsPeriod)?.takeIf { it in StarMath.PERIODS } ?: d.starsPeriod,
             durStamp = prefs.getLong("durations_stamp", 0),
             durBy = prefs.getString("durations_by", "") ?: "",
         )
@@ -98,6 +100,7 @@ object SettingsStore {
             .putBoolean("dnd_during_focus", s.dndDuringFocus)
             .putBoolean("sync_background", s.syncInBackground)
             .putString("language", s.language)
+            .putString("stars_period", s.starsPeriod)
             .putLong("durations_stamp", s.durStamp)
             .putString("durations_by", s.durBy)
             .apply()

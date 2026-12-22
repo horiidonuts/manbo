@@ -2,4 +2,4 @@
 <!-- The sounds are looked up by name (rawId) because they may be missing from a
      build (they're not in git, see NOTICE). Keep the resource shrinker off them. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/button_press_2,@raw/button_press_synth_phone,@raw/button_pop_up_2,@raw/change_tab,@raw/chime1" />
+    tools:keep="@raw/button_press_2,@raw/button_press_synth,@raw/button_pop_up_2,@raw/change_tab,@raw/chime1" />

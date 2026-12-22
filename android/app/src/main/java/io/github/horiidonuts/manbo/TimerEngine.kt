@@ -143,6 +143,7 @@ object TimerEngine {
         // every device ends a session the same way at the same moment, so they agree
         set(enter(s.copy(completed = completed, stamp = s.endAt), next))
         if (finished == Mode.FOCUS) HistoryStore.record(s.endAt, SettingsStore.value.focusMinutes)   // a new star
+        if (finished == Mode.SHORT) HistoryStore.recordBreak(s.endAt, SettingsStore.value.shortBreakMinutes)   // a dot
         _finished.tryEmit(Finished(finished, next))
         SessionEnd.onFinished(app, finished, next)
     }

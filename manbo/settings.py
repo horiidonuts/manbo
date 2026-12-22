@@ -18,6 +18,7 @@ DEFAULTS = {
     "dnd_during_focus": False,
     "run_in_background": False,
     "language": "system",   # system / en / tr (i18n.py)
+    "stars_period": "day",  # what the stars dialog shows: day / week / month / year
 }
 
 # Allowed ranges for the numeric settings: (min, max)
@@ -33,6 +34,7 @@ RANGES = {
 CHOICES = {
     "chime_length": ("off", "short", "normal", "long"),
     "language": ("system", "en", "tr"),
+    "stars_period": ("day", "week", "month", "year"),
 }
 
 

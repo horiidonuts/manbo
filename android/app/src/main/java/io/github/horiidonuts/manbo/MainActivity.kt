@@ -250,7 +250,7 @@ fun ManboScreen(openDndAccess: () -> Unit, pairWithPc: () -> Unit) {
     LaunchedEffect(timer.running) {
         if (timer.running != wasDown && settings.buttonSounds) Sounds.play(when {
             !timer.running -> "pop"
-            timer.mode == Mode.FOCUS -> "press_focus"   // a focus session: click + synth note
+            timer.mode == Mode.FOCUS && settings.spaceDuringFocus -> "press_focus"   // into space: click + synth note
             else -> "press"
         })
         wasDown = timer.running

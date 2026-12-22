@@ -8,8 +8,10 @@ orthographic 3D push button in the middle.
 - Seven pastel themes: **Blossom**, **Cotton Candy**, **Coastal**, **Frosty**,
   **Periwinkle**, **Golden Summer**, **Autumn**
 - Stars: every focus session you finish lights a star. Each day's stars join
-  into a little constellation in a week of night sky (the ✦ button, Ctrl+S),
-  with today's stars, your streak, the week's focus time and all-time stars.
+  into a little constellation (the ✦ button, Ctrl+S); a short break taken in
+  between is a dot on the line. See a day, a week, a month or a whole year
+  (click a day of the month or the year to see it up close), with the stars
+  and focus time of what you're looking at, your streak and all-time stars.
   Paired with the phone, both keep the same sky
 - Rolling digits: the clock rolls down as time passes and back up on reset
   (can be turned off in Preferences)
@@ -80,8 +82,8 @@ APK from the [releases](https://github.com/horiidonuts/manbo/releases).
   the Now Bar once *Developer options → Live notifications for all apps* is on
 - Optional Do Not Disturb while focusing (Android asks once for access)
 - Button and mode-switch sounds follow the media volume
-- The same stars and stats as on the PC (the ✦ button, top left); tap a star
-  to see when you earned it
+- The same stars and stats as on the PC (the ✦ button, top left), by day,
+  week, month or year; tap a star to see when you earned it
 
 ### Sync with your computer
 

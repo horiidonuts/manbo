@@ -3,12 +3,15 @@
 A session is stored as [end, minutes]: `end` is the wall-clock ms the session
 ended at, which is the same on every synced device (they share the end time),
 so it doubles as the session's id when phone and PC merge their histories.
+Finished short breaks are kept the same way, in their own list: they show as a
+dot on the line between the two stars around them.
 
 Kept in ~/.local/share/manbo/history.json. The star layout below is mirrored
 in the Android app (History.kt) so a day's constellation looks the same on
 both: keep the two in step.
 """
 
+import bisect
 import datetime as dt
 import json
 import math
@@ -17,7 +20,7 @@ import os
 from gi.repository import GLib, GObject
 
 from .i18n import t
-from .timer import FOCUS
+from .timer import FOCUS, SHORT
 
 
 def _wall_ms():
@@ -27,7 +30,8 @@ def _wall_ms():
 class History(GObject.Object):
     __gsignals__ = {
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
-        # sessions this device just recorded (list of [end, minutes]); sync sends them on
+        # what this device just recorded: {"sessions": [[end, minutes], ..], "breaks": [..]};
+        # sync sends it on
         "added": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
     }
 
@@ -36,6 +40,7 @@ class History(GObject.Object):
         self._settings = settings
         self._path = os.path.join(GLib.get_user_data_dir(), "manbo", "history.json")
         self._sessions = {}   # end -> minutes
+        self._breaks = {}     # end -> minutes, finished short breaks
         self._load()
         timer.connect("finished", self._on_finished)
         self._timer = timer
@@ -45,35 +50,39 @@ class History(GObject.Object):
         """All sessions as (end, minutes), oldest first."""
         return sorted(self._sessions.items())
 
+    @property
+    def breaks(self):
+        """All short breaks as (end, minutes), oldest first."""
+        return sorted(self._breaks.items())
+
     def wire(self):
         return [[end, m] for end, m in self.sessions]
 
-    def merge(self, sessions):
-        """Add sessions from another device. Returns the ones that were new here."""
-        new = []
-        for item in sessions:
-            try:
-                end, minutes = int(item[0]), int(item[1])
-            except (TypeError, ValueError, IndexError):
-                continue
-            if end > 0 and 0 < minutes <= 24 * 60 and end not in self._sessions:
-                self._sessions[end] = minutes
-                new.append([end, minutes])
-        if new:
+    def wire_breaks(self):
+        return [[end, m] for end, m in self.breaks]
+
+    def merge(self, sessions, breaks=()):
+        """Add sessions and breaks from another device. Returns the ones that were new here."""
+        new = (_merge_into(self._sessions, sessions), _merge_into(self._breaks, breaks))
+        if new[0] or new[1]:
             self._save()
             self.emit("changed")
         return new
 
     def _on_finished(self, _timer, finished, _next):
-        if finished != FOCUS:
+        if finished == FOCUS:
+            store, minutes, key = self._sessions, self._settings["focus_minutes"], "sessions"
+        elif finished == SHORT:
+            store, minutes, key = self._breaks, self._settings["short_break_minutes"], "breaks"
+        else:
             return
         end = self._timer.last_end_ms or _wall_ms()
-        if end in self._sessions:
+        if end in store:
             return
-        self._sessions[end] = self._settings["focus_minutes"]
+        store[end] = minutes
         self._save()
         self.emit("changed")
-        self.emit("added", [[end, self._sessions[end]]])
+        self.emit("added", {"sessions": [], "breaks": [], key: [[end, minutes]]})
 
     # -- storage -------------------------------------------------------------------
 
@@ -83,6 +92,8 @@ class History(GObject.Object):
                 data = json.load(f)
             for end, minutes in data.get("sessions", []):
                 self._sessions[int(end)] = int(minutes)
+            for end, minutes in data.get("breaks", []):
+                self._breaks[int(end)] = int(minutes)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -91,10 +102,27 @@ class History(GObject.Object):
             os.makedirs(os.path.dirname(self._path), exist_ok=True)
             tmp = self._path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"version": 1, "sessions": self.wire()}, f, separators=(",", ":"))
+                json.dump({"version": 1, "sessions": self.wire(), "breaks": self.wire_breaks()}, f,
+                          separators=(",", ":"))
             os.replace(tmp, self._path)
         except OSError as e:
             print(f"manbo: could not save history: {e}")
+
+
+def _merge_into(store, items):
+    """Add [end, minutes] items that aren't in `store` yet; returns the new ones."""
+    new = []
+    if not isinstance(items, (list, tuple)):
+        return new
+    for item in items:
+        try:
+            end, minutes = int(item[0]), int(item[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if end > 0 and 0 < minutes <= 24 * 60 and end not in store:
+            store[end] = minutes
+            new.append([end, minutes])
+    return new
 
 
 # -- stats ---------------------------------------------------------------------------
@@ -139,6 +167,48 @@ def summary(sessions, today):
     }
 
 
+# -- periods: what the stars dialog shows at once ---------------------------------------
+
+PERIODS = ("day", "week", "month", "year")
+
+
+def period_start(period, day):
+    if period == "week":
+        return week_start(day)
+    if period == "month":
+        return day.replace(day=1)
+    if period == "year":
+        return day.replace(month=1, day=1)
+    return day
+
+
+def period_shift(period, start, n):
+    """The start of the period `n` periods after the one starting at `start`."""
+    if period == "week":
+        return start + dt.timedelta(weeks=n)
+    if period == "month":
+        months = start.year * 12 + start.month - 1 + n
+        return dt.date(months // 12, months % 12 + 1, 1)
+    if period == "year":
+        return dt.date(start.year + n, 1, 1)
+    return start + dt.timedelta(days=n)
+
+
+def period_days(period, start):
+    """Every day of the period starting at `start`."""
+    end = period_shift(period, start, 1)
+    return [start + dt.timedelta(days=i) for i in range((end - start).days)]
+
+
+def breaks_between(sessions, breaks):
+    """How many short breaks ended between each two stars in a row: len(sessions) - 1 counts.
+
+    `sessions` and `breaks` are (end, minutes) lists in time order."""
+    ends = [end for end, _m in breaks]
+    return [bisect.bisect_left(ends, b) - bisect.bisect_right(ends, a)
+            for (a, _), (b, _) in zip(sessions, sessions[1:])]
+
+
 def format_minutes(minutes):
     h, m = divmod(minutes, 60)
     hours, mins = t("h", "sa"), t("min", "dk")
@@ -180,14 +250,14 @@ def day_seed(day):
     return day.year * 10000 + day.month * 100 + day.day
 
 
-def layout_day(day, count):
-    """Positions of a day's `count` stars, as (x, y) fractions of its column."""
-    rnd = _mulberry32(day_seed(day))
-    lo_y, hi_y = MARGIN_Y * COLUMN_ASPECT, (1 - MARGIN_Y) * COLUMN_ASPECT
+def _walk(seed, count, aspect, step_min, step_max, min_gap, margin_x, margin_y):
+    """A random walk of `count` stars in a box 1 wide and `aspect` tall; (x, y) fractions of it."""
+    rnd = _mulberry32(seed)
+    lo_y, hi_y = margin_y * aspect, (1 - margin_y) * aspect
     pts = []
 
     def inside(x, y):
-        return MARGIN_X <= x <= 1 - MARGIN_X and lo_y <= y <= hi_y
+        return margin_x <= x <= 1 - margin_x and lo_y <= y <= hi_y
 
     def gap(x, y):
         return min((math.hypot(x - px, y - py) for px, py in pts), default=9.0)
@@ -196,11 +266,11 @@ def layout_day(day, count):
         best, best_gap = None, -1.0
         for _ in range(TRIES):
             if i == 0:
-                x = MARGIN_X + rnd() * (1 - 2 * MARGIN_X)
+                x = margin_x + rnd() * (1 - 2 * margin_x)
                 y = lo_y + rnd() * (hi_y - lo_y)
             else:
                 angle = rnd() * 2 * math.pi
-                step = STEP_MIN + rnd() * (STEP_MAX - STEP_MIN)
+                step = step_min + rnd() * (step_max - step_min)
                 x = pts[-1][0] + math.cos(angle) * step
                 y = pts[-1][1] + math.sin(angle) * step
                 if not inside(x, y):
@@ -208,12 +278,30 @@ def layout_day(day, count):
             g = gap(x, y)
             if g > best_gap:
                 best, best_gap = (x, y), g
-            if g >= MIN_GAP:
+            if g >= min_gap:
                 break
-        if best is None:   # boxed in: anywhere in the column
-            best = (MARGIN_X + rnd() * (1 - 2 * MARGIN_X), lo_y + rnd() * (hi_y - lo_y))
+        if best is None:   # boxed in: anywhere in the box
+            best = (margin_x + rnd() * (1 - 2 * margin_x), lo_y + rnd() * (hi_y - lo_y))
         pts.append(best)
-    return [(x, y / COLUMN_ASPECT) for x, y in pts]
+    return [(x, y / aspect) for x, y in pts]
+
+
+def layout_day(day, count):
+    """Positions of a day's `count` stars in its column of the week, as (x, y) fractions of it."""
+    return _walk(day_seed(day), count, COLUMN_ASPECT, STEP_MIN, STEP_MAX, MIN_GAP, MARGIN_X, MARGIN_Y)
+
+
+# A day on its own (the day view, and each day of the month) is a wide box instead of a column.
+SKY_ASPECT = 0.5           # box height / width
+SKY_STEP_MIN, SKY_STEP_MAX = 0.13, 0.22
+SKY_MIN_GAP = 0.1
+SKY_MARGIN_X, SKY_MARGIN_Y = 0.08, 0.13
+
+
+def layout_sky(day, count):
+    """Positions of a day's `count` stars in a box SKY_ASPECT as tall as wide, as (x, y) fractions."""
+    return _walk(day_seed(day), count, SKY_ASPECT, SKY_STEP_MIN, SKY_STEP_MAX, SKY_MIN_GAP,
+                 SKY_MARGIN_X, SKY_MARGIN_Y)
 
 
 def star_scale(minutes):
