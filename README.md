@@ -17,7 +17,8 @@ orthographic 3D push button in the middle.
   (can be turned off in Preferences)
 - Space while focusing: starting a focus session pulls the window back a
   little into a night sky of drifting, now and then twinkling stars, with its
-  own button sound (can be turned off in Preferences; on the phone too)
+  own button sound; the mini pill drifts off too (can be turned off in
+  Preferences; on the phone too)
 - Mode wheel at the top: click the arrows, drag, scroll or use ←/→
 - The button sinks when you start (back-out, 150 ms) and pops up when you
   pause or the session ends (soft bounce-out, 100 ms), with click sounds

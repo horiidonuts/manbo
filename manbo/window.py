@@ -7,8 +7,8 @@ from .kwin import bring_to_front
 from .mini import MiniWindow
 from .timedisplay import TimeDisplay
 from .sounds import CHIME_STARTS
-from .space import IN_MS as SPACE_IN_MS, OUT_MS as SPACE_OUT_MS, ZOOM as SPACE_ZOOM, SpaceView, ZoomBin
-from .themes import palette
+from .space import ZOOM as SPACE_ZOOM, SpaceFade, SpaceView, ZoomBin, space_colors
+from .themes import hex_to_rgb, palette
 from .i18n import t, upper
 from .timer import FOCUS, LONG, SHORT
 
@@ -70,11 +70,6 @@ class ManboWindow(Adw.ApplicationWindow):
         self._mini = None     # MiniWindow, created on first use
         self._handoff = 0     # GLib source: still showing the finished session at 00:00
         self._handoff_mode = None
-        self._space_on = False
-        self._space_p = 0.0     # 0 = pastel, 1 = all space
-        self._space_change = 0  # GLib source: drops the slow text-color fade afterwards
-        self._space_z = 0.0     # how far the camera has pulled back, 0..1
-        self._space_anims = ()
 
         self._build_ui()
 
@@ -144,6 +139,7 @@ class ManboWindow(Adw.ApplicationWindow):
         stage.add_overlay(view)
         stage.set_measure_overlay(view, True)
         self.set_content(stage)
+        self._space_fade = SpaceFade(self, self.space.set_progress, self._on_space_zoom, self.space_colors)
         self._set_texts()
 
     def _set_texts(self):
@@ -220,11 +216,7 @@ class ManboWindow(Adw.ApplicationWindow):
             i += 1
 
         self.button.set_down(self.timer.running)
-        self._set_space(
-            self.settings["space_during_focus"] and self.timer.running
-            and self.timer.mode == FOCUS and not self._handoff_mode,
-            animate,
-        )
+        self._space_fade.set(self.space_shown, animate)
         if not self.timer.running and not self._ending_hold:
             self.sounds.keep_awake("ending", False)
 
@@ -239,61 +231,20 @@ class ManboWindow(Adw.ApplicationWindow):
         self.space.set_theme(theme)
         self._shown_theme, self._shown_mode = theme, mode
 
-    def _set_space(self, on, animate=True):
-        if on == self._space_on:
-            return
-        self._space_on = on
-        animate = animate and self.get_mapped()
-        if animate:   # the light/dark text fades as slowly as the sky
-            self.remove_css_class("space-out" if on else "space-in")
-            self.add_css_class("space-in" if on else "space-out")
-            if self._space_change:
-                GLib.source_remove(self._space_change)
-            self._space_change = GLib.timeout_add(
-                (SPACE_IN_MS if on else SPACE_OUT_MS) + 200, self._end_space_change)
-        if on:
-            self.add_css_class("space")
-        else:
-            self.remove_css_class("space")
-        for anim in self._space_anims:
-            anim.pause()
-        if not animate:
-            self._on_sky_value(1.0 if on else 0.0)
-            self._on_zoom_value(1.0 if on else 0.0)
-            return
-        ms = SPACE_IN_MS if on else SPACE_OUT_MS
-        # the sky fades in softly; the zoom moves the moment the button is pressed, then settles
-        sky = Adw.TimedAnimation.new(self, self._space_p, 1.0 if on else 0.0, ms,
-                                     Adw.CallbackAnimationTarget.new(self._on_sky_value))
-        sky.set_easing(Adw.Easing.EASE_IN_OUT_CUBIC)
-        zoom = Adw.TimedAnimation.new(self, self._space_z, 1.0 if on else 0.0, ms,
-                                      Adw.CallbackAnimationTarget.new(self._on_zoom_value))
-        zoom.set_easing(Adw.Easing.EASE_OUT_CUBIC)
-        self._space_anims = (sky, zoom)
-        # start inside the next frame, like the button: outside one the frame clock's time can
-        # be a second old and the animation would skip ahead
-        self.add_tick_callback(lambda *_: self._play_space(sky, zoom))
+    @property
+    def space_shown(self):
+        """A running focus session drifts into space (here and in the mini pill)."""
+        return (self.settings["space_during_focus"] and self.timer.running
+                and self.timer.mode == FOCUS and not self._handoff_mode)
 
-    def _play_space(self, *anims):
-        if anims == self._space_anims:
-            for anim in anims:
-                anim.play()
-        return GLib.SOURCE_REMOVE
+    def space_colors(self):
+        """(pastel text, space text) for the text fading with the sky."""
+        theme = self.settings["theme"]
+        return hex_to_rgb(palette(theme, self.display_mode)["text"]), space_colors(theme)[1]
 
-    def _on_sky_value(self, value):
-        self._space_p = value
-        self.space.set_progress(value)
-
-    def _on_zoom_value(self, value):
-        self._space_z = value
+    def _on_space_zoom(self, value):
         self.space.set_zoom(value)
         self._zoom.set_zoom(1 - (1 - SPACE_ZOOM) * value)
-
-    def _end_space_change(self):
-        self._space_change = 0
-        self.remove_css_class("space-in")
-        self.remove_css_class("space-out")
-        return GLib.SOURCE_REMOVE
 
     def _update_time(self, animate=True):
         secs = self.display_seconds

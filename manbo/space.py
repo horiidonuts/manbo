@@ -10,15 +10,16 @@ The star layers are drawn once into textures and only moved each frame, so the G
 does the drifting.
 """
 
+import itertools
 import math
 
 import cairo
 
-from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
+from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk
 
 from .history import _mulberry32
 from .stars import star_path
-from .themes import WHITE, hex_to_rgb, mix, palette
+from .themes import WHITE, hex_to_rgb, mix, palette, rgb_css
 
 # ---- tuning (shared with Space.kt) -------------------------------------------
 IN_MS = 1800           # pastel -> space, when a focus session starts
@@ -49,19 +50,11 @@ def space_colors(theme):
 
 def space_css():
     from .themes import THEMES
-    # the text fades along with the sky (same length and curve), not on its own beat
-    rules = [f"""
-window.manbo.space-in {{
-  transition: background-color 450ms ease-out, color {IN_MS}ms cubic-bezier(0.65, 0, 0.35, 1);
-}}
-window.manbo.space-out {{
-  transition: background-color 450ms ease-out, color {OUT_MS}ms cubic-bezier(0.65, 0, 0.35, 1);
-}}
-"""]
+    rules = []
     for key in THEMES:
         _star, ink = space_colors(key)
-        r, g, b = (round(c * 255) for c in ink)
-        rules.append(f"window.manbo.theme-{key}.space {{ color: rgb({r}, {g}, {b}); }}")
+        rules.append(f"window.manbo.theme-{key}.space {{ color: {rgb_css(ink)}; }}")
+        rules.append(f"window.manbo-mini.theme-{key}.space .mini-pill {{ color: {rgb_css(ink)}; }}")
     return "\n".join(rules)
 
 
@@ -100,8 +93,12 @@ class SpaceView(Gtk.Widget):
 
     __gtype_name__ = "ManboSpaceView"
 
-    def __init__(self):
+    def __init__(self, density=1.0, sparkle=1.0):
+        """density and sparkle scale the stars' count and the twinkles' size (the mini pill
+        is tiny: more stars per px², smaller twinkles)."""
         super().__init__(can_target=False, hexpand=True, vexpand=True)
+        self._density = density
+        self._sparkle_size = sparkle
         self._p = 0.0
         self._z = 0.0            # the camera pulling back, 0..1 (eased already)
         self._star = WHITE
@@ -160,7 +157,7 @@ class SpaceView(Gtk.Widget):
                 if stars:
                     x, y = stars[int(self._rnd() * len(stars))]
                     duration = (TWINKLE_MS[0] + self._rnd() * (TWINKLE_MS[1] - TWINKLE_MS[0])) / 1000
-                    radius = TWINKLE_R[0] + self._rnd() * (TWINKLE_R[1] - TWINKLE_R[0])
+                    radius = (TWINKLE_R[0] + self._rnd() * (TWINKLE_R[1] - TWINKLE_R[0])) * self._sparkle_size
                     self._twinkles.append((layer, x, y, self._t, duration, radius))
             lo, hi = TWINKLE_EVERY
             self._next_twinkle = self._t + lo + self._rnd() * (hi - lo)
@@ -181,7 +178,7 @@ class SpaceView(Gtk.Widget):
             cr = cairo.Context(surface)
             cr.scale(scale, scale)
             stars = []
-            for _ in range(max(1, round(w * h / 10000 * density))):
+            for _ in range(max(1, round(w * h / 10000 * density * self._density))):
                 x, y = rnd() * w, rnd() * h
                 r = r0 + rnd() * (r1 - r0)
                 alpha = a0 + rnd() * (a1 - a0)
@@ -258,6 +255,94 @@ class SpaceView(Gtk.Widget):
 
         snapshot.restore()
         snapshot.pop()
+
+
+_fade_ids = itertools.count()
+
+
+class SpaceFade:
+    """Takes one window into space and back. Two animations, reported through on_sky and
+    on_zoom (0..1): the sky fades in softly, the camera pulls back the moment the button is
+    pressed and then settles. The text turns light with the sky, frame by frame: `colors()`
+    gives (pastel text, space text) and `target` is the CSS selector under the window that
+    carries the color. The `space` CSS class holds the light text once it is there.
+    (A CSS color transition can't follow: GTK runs it on its own curve.)"""
+
+    def __init__(self, window, on_sky, on_zoom, colors, target=""):
+        self._window = window
+        self._on_sky, self._on_zoom = on_sky, on_zoom
+        self._colors = colors
+        self._cls = f"space-fade-{next(_fade_ids)}"
+        self._selector = f"window.{self._cls}.space-fading {target}".strip()
+        window.add_css_class(self._cls)
+        self._css = Gtk.CssProvider()
+        # above the app's own rules, whatever their selectors
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), self._css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.on = False
+        self._p = self._z = 0.0
+        self._anims = ()
+
+    def set(self, on, animate=True):
+        if on == self.on:
+            return
+        self.on = on
+        win = self._window
+        animate = animate and win.get_mapped()
+        for anim in self._anims:
+            anim.pause()
+        to = 1.0 if on else 0.0
+        if not animate:
+            self._anims = ()
+            self._end_fading()
+            self._sky(to)
+            self._zoom(to)
+            return
+        win.add_css_class("space-fading")
+        self._sky(self._p)   # the text holds where it is until the sky moves
+        if on:
+            win.add_css_class("space")
+        else:
+            win.remove_css_class("space")
+        ms = IN_MS if on else OUT_MS
+        sky = Adw.TimedAnimation.new(win, self._p, to, ms, Adw.CallbackAnimationTarget.new(self._sky))
+        sky.set_easing(Adw.Easing.EASE_IN_OUT_CUBIC)
+        sky.connect("done", lambda *_: self._anims and self._anims[0] is sky and self._end_fading())
+        zoom = Adw.TimedAnimation.new(win, self._z, to, ms, Adw.CallbackAnimationTarget.new(self._zoom))
+        zoom.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+        self._anims = (sky, zoom)
+        # start inside the next frame, like the button: outside one the frame clock's time can
+        # be a second old and the animation would skip ahead
+        win.add_tick_callback(lambda *_: self._play(sky, zoom))
+
+    def _play(self, *anims):
+        if anims == self._anims:
+            for anim in anims:
+                anim.play()
+        return GLib.SOURCE_REMOVE
+
+    def _sky(self, value):
+        self._p = value
+        self._on_sky(value)
+        if self._window.has_css_class("space-fading"):
+            text, ink = self._colors()
+            # the theme's background keeps its own fade (a mode change while in space)
+            self._css.load_from_string(
+                f"{self._selector} {{ color: {rgb_css(mix(text, ink, value))}; "
+                f"transition: background-color 450ms ease-out; }}")
+
+    def _zoom(self, value):
+        self._z = value
+        self._on_zoom(value)
+
+    def _end_fading(self):
+        if self.on:
+            self._window.add_css_class("space")
+        else:
+            self._window.remove_css_class("space")
+        if self._window.has_css_class("space-fading"):
+            self._window.remove_css_class("space-fading")
+            self._css.load_from_string("")
 
 
 class ZoomBin(Gtk.Widget):

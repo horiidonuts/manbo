@@ -7,6 +7,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from .i18n import t
 from .kwin import keep_above
+from .space import SpaceFade, SpaceView
 from .timedisplay import TimeDisplay
 
 TITLE = "Manbo mini"   # constant: KWin finds the window by this title
@@ -37,13 +38,23 @@ class MiniWindow(Gtk.Window):
         )
         expand.connect("clicked", lambda *_: main.leave_mini())
 
-        pill = Gtk.Box(spacing=10, css_classes=["mini-pill"])
-        pill.append(self._mode)
-        pill.append(self._time)
+        content = Gtk.Box(spacing=10, css_classes=["mini-content"])
+        content.append(self._mode)
+        content.append(self._time)
         buttons = Gtk.Box(spacing=0)
         buttons.append(self._toggle)
         buttons.append(expand)
-        pill.append(buttons)
+        content.append(buttons)
+        # in focus the pill drifts into space too, like the main window (space.py); a tiny
+        # sky needs more stars per px² and smaller twinkles
+        self._space = SpaceView(density=2.5, sparkle=0.65)
+        self._space.set_hexpand(False)
+        self._space.set_vexpand(False)
+        pill = Gtk.Overlay(child=self._space, css_classes=["mini-pill"], overflow=Gtk.Overflow.HIDDEN)
+        pill.add_overlay(content)
+        pill.set_measure_overlay(content, True)
+        self._space_fade = SpaceFade(self, self._space.set_progress, self._space.set_zoom,
+                                     main.space_colors, ".mini-pill")
         handle = Gtk.WindowHandle(child=pill)  # drag anywhere on the pill to move
         self.set_child(handle)
 
@@ -72,6 +83,7 @@ class MiniWindow(Gtk.Window):
             for cls in classes:
                 self.add_css_class(cls)
             self._theme_classes = classes
+            self._space.set_theme(self._settings["theme"])
         self._mode.set_label({
             "focus": t("FOCUS", "ODAK"), "short": t("BREAK", "MOLA"), "long": t("LONG BREAK", "UZUN MOLA"),
         }[mode])
@@ -81,6 +93,7 @@ class MiniWindow(Gtk.Window):
                                       else t("Start (Space)", "Başlat (Boşluk)"))
         self._expand.set_tooltip_text(t("Back to full window (Esc)", "Tam pencereye dön (Esc)"))
         self._update_time(animate)
+        self._space_fade.set(self._main.space_shown, animate)
 
     def _update_time(self, animate=True):
         self._time.set_seconds(self._main.display_seconds, animate and self._settings["clock_animations"])

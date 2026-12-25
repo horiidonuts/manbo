@@ -89,6 +89,11 @@ def mix(a, b, t):
     return tuple(x + (y - x) * t for x, y in zip(a, b))
 
 
+def rgb_css(rgb):
+    r, g, b = (round(c * 255) for c in rgb)
+    return f"rgb({r}, {g}, {b})"
+
+
 WHITE = (1.0, 1.0, 1.0)
 
 
@@ -134,10 +139,12 @@ window.manbo-mini {
 }
 .mini-pill {
   margin: 10px;
-  padding: 4px 6px 4px 18px;
   border-radius: 21px;  /* half the pill's height; 999px leaves shadow artifacts */
   box-shadow: 0 2px 8px alpha(black, 0.18), 0 0 0 1px alpha(black, 0.06);
   transition: background-color 450ms ease-out, color 450ms ease-out;
+}
+.mini-content {
+  padding: 4px 6px 4px 18px;
 }
 .mini-pill button {
   color: inherit;
