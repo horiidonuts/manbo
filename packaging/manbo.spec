@@ -1,5 +1,5 @@
 Name:           manbo
-Version:        0.9.0
+Version:        0.9.1
 Release:        1%{?dist}
 Summary:        A tiny pastel Pomodoro timer
 License:        MIT AND LicenseRef-Splice-Sounds
@@ -54,6 +54,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/gnome-shell/extensions/manbo@horiidonuts.github.io/
 
 %changelog
+* Sun Dec 27 2026 horiidonuts <horiidonuts@users.noreply.github.com> - 0.9.1-1
+- The mini pill drifts into space while focusing too
+- The text fades together with the sky
+
 * Tue Dec 22 2026 horiidonuts <horiidonuts@users.noreply.github.com> - 0.9.0-1
 - Stars: a Day / Week / Month / Year picker (opens on the day); click a day
   in the month or the year to see it up close
